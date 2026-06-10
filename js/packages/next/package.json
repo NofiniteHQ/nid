@@ -1,0 +1,21 @@
+{
+  "name": "@nofinite/nid-next",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "@nofinite/nid-node": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.2",
+    "next": "^16.2.7",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.8"
+  }
+}

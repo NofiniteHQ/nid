@@ -1,0 +1,13 @@
+{
+  "name": "@nofinite/nid",
+  "version": "1.0.0",
+  "description": "Nofinite JS Client for Browsers",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  }
+}

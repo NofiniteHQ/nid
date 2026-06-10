@@ -1,0 +1,10 @@
+{
+  "name": "next-app-example",
+  "dependencies": {
+    "next": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "@nofinite/nid-node": "file:../../../nid-node",
+    "@nofinite/nid-nextjs": "file:../.."
+  }
+}

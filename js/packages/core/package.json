@@ -1,0 +1,13 @@
+{
+  "name": "@nofinite/nid-core",
+  "version": "1.0.0",
+  "description": "Core Identity Logic for Nofinite Auth",
+  "main": "index.js",
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  }
+}

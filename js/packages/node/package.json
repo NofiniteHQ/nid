@@ -9,6 +9,11 @@
   "author": "",
   "license": "ISC",
   "description": "",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NofiniteHQ/nid.git",
+    "directory": "js/packages/node"
+  },
   "dependencies": {
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",

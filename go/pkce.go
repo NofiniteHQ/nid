@@ -6,17 +6,33 @@ import (
 	"encoding/base64"
 )
 
-// GeneratePKCE creates a secure random code_verifier and its corresponding S256 code_challenge.
+// GeneratePKCE creates a CSPRNG code_verifier (256 bits, unpadded base64url)
+// and its corresponding RFC 7636 S256 code_challenge.
 func GeneratePKCE() (verifier string, challenge string, err error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
+	verifier, err = randomBase64URL(32)
+	if err != nil {
 		return "", "", err
 	}
-	// PKCE verifier must be unpadded base64url
-	verifier = base64.RawURLEncoding.EncodeToString(b)
-	
+
 	hash := sha256.Sum256([]byte(verifier))
 	challenge = base64.RawURLEncoding.EncodeToString(hash[:])
-	
 	return verifier, challenge, nil
+}
+
+// GenerateState creates a 256-bit cryptographically random OAuth state value.
+func GenerateState() (string, error) {
+	return randomBase64URL(32)
+}
+
+// GenerateNonce creates a 256-bit cryptographically random OIDC nonce value.
+func GenerateNonce() (string, error) {
+	return randomBase64URL(32)
+}
+
+func randomBase64URL(numBytes int) (string, error) {
+	b := make([]byte, numBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }

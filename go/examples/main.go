@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"log"
 	"net/http"
@@ -12,13 +13,11 @@ import (
 )
 
 func main() {
-	// 1. Initialize the configuration.
-	// You can pass a custom HTTPClient for proxies or specific timeouts.
 	cfg := nid.Config{
 		ClientID:     os.Getenv("NID_CLIENT_ID"),
 		ClientSecret: os.Getenv("NID_CLIENT_SECRET"),
 		RedirectURI:  "http://localhost:8080/callback",
-		IdpURL:       "https://nofinite.com",
+		IdpURL:       nid.DefaultIdpURL,
 		HTTPClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
@@ -29,70 +28,105 @@ func main() {
 		log.Fatalf("Failed to initialize Nofinite client: %v", err)
 	}
 
-	// 2. Setup the login route.
-	http.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
-		// In a real application, you should generate a random state and store it in the session.
-		state := "random-state-string"
+	mux := http.NewServeMux()
 
-		// Use PKCE for enhanced security.
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		state, err := nid.GenerateState()
+		if err != nil {
+			http.Error(w, "Failed to generate state", http.StatusInternalServerError)
+			return
+		}
+		nonce, err := nid.GenerateNonce()
+		if err != nil {
+			http.Error(w, "Failed to generate nonce", http.StatusInternalServerError)
+			return
+		}
 		verifier, challenge, err := nid.GeneratePKCE()
 		if err != nil {
 			http.Error(w, "Failed to generate PKCE", http.StatusInternalServerError)
 			return
 		}
 
-		// Store the verifier in a secure session cookie to use it in the callback.
-		http.SetCookie(w, &http.Cookie{
-			Name:     "pkce_verifier",
-			Value:    verifier,
-			HttpOnly: true,
-			Path:     "/",
-			MaxAge:   300,
-		})
+		setTxCookie(w, "nid_state", state)
+		setTxCookie(w, "nid_nonce", nonce)
+		setTxCookie(w, "pkce_verifier", verifier)
 
-		url := client.AuthCodeURL(state, nid.AuthCodeOptions{
+		authURL, err := client.BuildAuthCodeURL(state, nid.AuthCodeOptions{
+			Nonce:               nonce,
 			CodeChallenge:       challenge,
 			CodeChallengeMethod: "S256",
 		})
-
-		http.Redirect(w, r, url, http.StatusFound)
-	})
-
-	// 3. Setup the callback route.
-	http.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
-		code := r.URL.Query().Get("code")
-		if code == "" {
-			http.Error(w, "Missing authorization code", http.StatusBadRequest)
+		if err != nil {
+			http.Error(w, "Failed to build auth URL", http.StatusInternalServerError)
 			return
 		}
 
-		// Retrieve the verifier from the session cookie.
-		cookie, err := r.Cookie("pkce_verifier")
+		http.Redirect(w, r, authURL, http.StatusFound)
+	})
+
+	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
+		code := r.URL.Query().Get("code")
+		state := r.URL.Query().Get("state")
+		if code == "" || state == "" {
+			http.Error(w, "Missing authorization code or state", http.StatusBadRequest)
+			return
+		}
+
+		stateCookie, err := r.Cookie("nid_state")
+		if err != nil || subtle.ConstantTimeCompare([]byte(stateCookie.Value), []byte(state)) != 1 {
+			http.Error(w, "Invalid OAuth state", http.StatusBadRequest)
+			return
+		}
+
+		verifierCookie, err := r.Cookie("pkce_verifier")
 		if err != nil {
 			http.Error(w, "Missing PKCE verifier", http.StatusBadRequest)
 			return
 		}
-		verifier := cookie.Value
+		nonceCookie, _ := r.Cookie("nid_nonce")
+		var nonce string
+		if nonceCookie != nil {
+			nonce = nonceCookie.Value
+		}
 
-		// Exchange the authorization code for tokens.
-		tokens, err := client.ExchangeCode(context.Background(), code, verifier)
+		tokens, err := client.ExchangeCode(context.Background(), code, verifierCookie.Value)
 		if err != nil {
 			http.Error(w, "Failed to exchange code", http.StatusInternalServerError)
 			return
 		}
 
-		// Verify the ID Token and get session claims.
-		session, err := client.VerifyToken(tokens.IDToken)
+		session, err := client.VerifyIDToken(r.Context(), tokens.IDToken, nid.VerifyIDTokenOptions{
+			Nonce:       nonce,
+			AccessToken: tokens.AccessToken,
+		})
 		if err != nil {
 			http.Error(w, "Failed to verify ID token", http.StatusUnauthorized)
 			return
 		}
 
-		fmt.Fprintf(w, "Welcome, %s!\n", session.Email)
+		if _, err := fmt.Fprintf(w, "Welcome, %s (%s)!\n", session.Email, session.Reg); err != nil {
+			return
+		}
 	})
 
+	server := &http.Server{
+		Addr:              ":8080",
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 	log.Println("Starting example server on http://localhost:8080")
-	if err := http.ListenAndServe(":8080", nil); err != nil {
+	if err := server.ListenAndServe(); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}
+}
+
+func setTxCookie(w http.ResponseWriter, name, value string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    value,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Path:     "/",
+		MaxAge:   300,
+	})
 }

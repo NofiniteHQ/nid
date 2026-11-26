@@ -1,136 +1,200 @@
 package jwks
 
 import (
+	"context"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"math/big"
 	"net/http"
 	"sync"
 	"time"
 )
 
-// Fetcher handles fetching and caching JWKS keys from the IdP.
+const (
+	defaultCacheTTL     = 1 * time.Hour
+	defaultCooldown     = 30 * time.Second
+	maxJWKSResponseSize = 1 << 20 // 1 MiB
+)
+
+// Fetcher fetches, filters, and caches RS256 public keys from an OIDC JWKS endpoint.
 type Fetcher struct {
-	url    string
-	client *http.Client
-	
-	mu        sync.RWMutex
-	keys      map[string]*rsa.PublicKey
-	expiresAt time.Time
+	url      string
+	client   *http.Client
+	ttl      time.Duration
+	cooldown time.Duration
+
+	mu               sync.RWMutex
+	keys             map[string]*rsa.PublicKey
+	expiresAt        time.Time
+	lastForceRefresh time.Time
 }
 
 type jwksResponse struct {
-	Keys []struct {
-		Kid string `json:"kid"`
-		Kty string `json:"kty"`
-		Alg string `json:"alg"`
-		Use string `json:"use"`
-		N   string `json:"n"`
-		E   string `json:"e"`
-	} `json:"keys"`
+	Keys []jwkEntry `json:"keys"`
 }
 
-// NewFetcher creates a new JWKS fetcher.
-func NewFetcher(jwksURL string) *Fetcher {
+type jwkEntry struct {
+	Kid string `json:"kid"`
+	Kty string `json:"kty"`
+	Alg string `json:"alg"`
+	Use string `json:"use"`
+	N   string `json:"n"`
+	E   string `json:"e"`
+}
+
+// NewFetcher creates a JWKS fetcher sharing the supplied HTTP client.
+// When client is nil, a default 10-second timeout client is used.
+func NewFetcher(jwksURL string, client *http.Client) *Fetcher {
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
 	return &Fetcher{
-		url: jwksURL,
-		client: &http.Client{
-			Timeout: 10 * time.Second,
-		},
-		keys: make(map[string]*rsa.PublicKey),
+		url:      jwksURL,
+		client:   client,
+		ttl:      defaultCacheTTL,
+		cooldown: defaultCooldown,
+		keys:     make(map[string]*rsa.PublicKey),
 	}
 }
 
-// GetKey returns the RSA public key for the given kid.
-func (f *Fetcher) GetKey(kid string) (*rsa.PublicKey, error) {
+// GetKey resolves the RSA public key for kid, refreshing expired caches or
+// forcing a cooldown-throttled refresh when an unknown rotated kid is requested.
+func (f *Fetcher) GetKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {
+	if kid == "" {
+		return nil, errors.New("jwks: missing key id")
+	}
+
+	now := time.Now()
 	f.mu.RLock()
 	key, ok := f.keys[kid]
-	valid := time.Now().Before(f.expiresAt)
+	valid := now.Before(f.expiresAt)
 	f.mu.RUnlock()
 
 	if ok && valid {
 		return key, nil
 	}
 
-	// Fetch keys if missing or expired
-	if err := f.refreshKeys(); err != nil {
-		// Return stale key if available, otherwise fail
+	if err := f.refreshKeys(ctx, !ok); err != nil {
 		if ok {
 			return key, nil
 		}
-		return nil, fmt.Errorf("failed to fetch JWKS: %w", err)
+		return nil, fmt.Errorf("jwks: failed to fetch keys: %w", err)
 	}
 
 	f.mu.RLock()
 	key, ok = f.keys[kid]
 	f.mu.RUnlock()
-
 	if !ok {
-		return nil, errors.New("key not found in JWKS")
+		return nil, fmt.Errorf("jwks: key %q not found", kid)
 	}
-
 	return key, nil
 }
 
-func (f *Fetcher) refreshKeys() error {
+func (f *Fetcher) refreshKeys(ctx context.Context, missingKid bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	// Double check
-	if time.Now().Before(f.expiresAt) {
-		return nil
+	now := time.Now()
+	expired := !now.Before(f.expiresAt)
+	if !expired {
+		if !missingKid {
+			return nil
+		}
+		if !f.lastForceRefresh.IsZero() && now.Sub(f.lastForceRefresh) < f.cooldown {
+			return nil
+		}
 	}
 
-	req, err := http.NewRequest(http.MethodGet, f.url, nil)
+	if missingKid && !expired {
+		f.lastForceRefresh = now
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url, nil)
 	if err != nil {
 		return err
 	}
+	req.Header.Set("Accept", "application/json")
 
 	resp, err := f.client.Do(req)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer closeBody(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
-	var payload jwksResponse
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxJWKSResponseSize))
+	if err != nil {
 		return err
 	}
 
-	newKeys := make(map[string]*rsa.PublicKey)
-	for _, key := range payload.Keys {
-		if key.Kty != "RSA" {
+	var payload jwksResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return err
+	}
+
+	newKeys := make(map[string]*rsa.PublicKey, len(payload.Keys))
+	for _, entry := range payload.Keys {
+		pub, ok := parseRSASigKey(entry)
+		if !ok {
 			continue
 		}
-
-		nBytes, err := base64.RawURLEncoding.DecodeString(key.N)
-		if err != nil {
-			continue
-		}
-
-		eBytes, err := base64.RawURLEncoding.DecodeString(key.E)
-		if err != nil {
-			continue
-		}
-
-		e := int(big.NewInt(0).SetBytes(eBytes).Int64())
-		n := big.NewInt(0).SetBytes(nBytes)
-
-		newKeys[key.Kid] = &rsa.PublicKey{
-			N: n,
-			E: e,
-		}
+		newKeys[entry.Kid] = pub
 	}
 
 	f.keys = newKeys
-	f.expiresAt = time.Now().Add(1 * time.Hour) // Cache for 1 hour
-
+	f.expiresAt = time.Now().Add(f.ttl)
 	return nil
+}
+
+func parseRSASigKey(entry jwkEntry) (*rsa.PublicKey, bool) {
+	if entry.Kid == "" || entry.Kty != "RSA" {
+		return nil, false
+	}
+	if entry.Use != "" && entry.Use != "sig" {
+		return nil, false
+	}
+	if entry.Alg != "" && entry.Alg != "RS256" {
+		return nil, false
+	}
+
+	nBytes, err := base64.RawURLEncoding.DecodeString(entry.N)
+	if err != nil || len(nBytes) == 0 {
+		return nil, false
+	}
+	eBytes, err := base64.RawURLEncoding.DecodeString(entry.E)
+	if err != nil || len(eBytes) == 0 {
+		return nil, false
+	}
+
+	eBig := new(big.Int).SetBytes(eBytes)
+	if !eBig.IsInt64() {
+		return nil, false
+	}
+	eInt64 := eBig.Int64()
+	if eInt64 <= 1 || eInt64 > math.MaxInt32 {
+		return nil, false
+	}
+
+	return &rsa.PublicKey{
+		N: new(big.Int).SetBytes(nBytes),
+		E: int(eInt64),
+	}, true
+}
+
+func closeBody(c io.Closer) {
+	if err := c.Close(); err != nil {
+		return
+	}
 }

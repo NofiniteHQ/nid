@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+jobs:
+  hygiene:
+    name: Secret & Artifact Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check forbidden committed files
+        run: |
+          if git ls-files '*.env' '*.env.*' | grep -vE '\.env\.example$'; then
+            echo "ERROR: Committed .env file found"
+            exit 1
+          fi
+          if [ -n "$(git ls-files '*package-lock.json')" ]; then
+            echo "ERROR: Committed package-lock.json found"
+            exit 1
+          fi
+
+  go:
+    name: Go SDK (1.26.3)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.3'
+          cache-dependency-path: go/go.sum
+      - name: Go vet & build
+        env:
+          GOWORK: 'off'
+        run: |
+          go vet ./...
+          go build ./...
+      - name: Go test (-race)
+        env:
+          GOWORK: 'off'
+        run: go test -race -count=1 ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.64.8
+          working-directory: go
+          args: --config ../.golangci.yml
+      - name: govulncheck
+        env:
+          GOWORK: 'off'
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  js:
+    name: JS/TS SDK (@nofinite/nid)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.24.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: js/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Lint & Typecheck
+        run: pnpm run lint && pnpm run typecheck
+      - name: Build
+        run: pnpm run build
+      - name: Test
+        run: pnpm test
+      - name: Verify packed tarball hygiene
+        run: |
+          mkdir -p /tmp/nid-pack
+          TARBALL=$(pnpm pack --pack-destination /tmp/nid-pack | tail -n 1)
+          tar -tf "$TARBALL"
+          if tar -tf "$TARBALL" | grep -E '(__tests__|\.test\.|\.env|node_modules)'; then
+            echo "ERROR: Forbidden files in packed tarball"
+            exit 1
+          fi
+          rm -rf /tmp/nid-pack

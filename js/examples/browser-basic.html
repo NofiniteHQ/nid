@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Nofinite Identity Browser SDK Example</title>
+</head>
+<body>
+  <h1>Nofinite Identity SPA Example</h1>
+  <button id="login-btn" type="button">Sign in with Nofinite</button>
+  <pre id="output"></pre>
+  <script type="module">
+    import { NidBrowserClient } from '@nofinite/nid/browser';
+
+    const client = new NidBrowserClient({
+      clientId: 'your-public-client-id',
+      redirectUri: window.location.origin + '/callback',
+    });
+
+    document.getElementById('login-btn').addEventListener('click', async () => {
+      try {
+        const result = await client.loginWithPopup();
+        document.getElementById('output').textContent = JSON.stringify(result.user, null, 2);
+      } catch (err) {
+        document.getElementById('output').textContent = String(err);
+      }
+    });
+  </script>
+</body>
+</html>

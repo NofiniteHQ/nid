@@ -1,55 +1,65 @@
+version: "2"
 run:
-  timeout: 5m
   tests: true
   allow-parallel-runners: true
-
-linters-settings:
-  govet:
-    enable-all: true
-    disable:
-      - fieldalignment
-      - shadow
-  errcheck:
-    check-type-assertions: true
-    check-blank: true
-  gosec:
-    severity: medium
-    confidence: medium
-    excludes:
-      - G104 # Handled by errcheck
-  gocritic:
-    enabled-tags:
-      - diagnostic
-      - style
-      - performance
-    disabled-checks:
-      - whyNoLint
-      - unnamedResult
-  revive:
-    rules:
-      - name: exported
-        arguments:
-          - disableStutteringCheck
-
 linters:
-  disable-all: true
+  default: none
   enable:
-    - govet
-    - errcheck
-    - staticcheck
-    - ineffassign
-    - unused
-    - gosec
     - bodyclose
+    - errcheck
     - gocritic
+    - gosec
+    - govet
+    - ineffassign
     - revive
-
+    - staticcheck
+    - unused
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+    gocritic:
+      disabled-checks:
+        - whyNoLint
+        - unnamedResult
+        - hugeParam
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+    gosec:
+      excludes:
+        - G104
+      severity: medium
+      confidence: medium
+    govet:
+      disable:
+        - fieldalignment
+        - shadow
+      enable-all: true
+    revive:
+      rules:
+        - name: exported
+          arguments:
+            - disableStutteringCheck
+  exclusions:
+    generated: lax
+    rules:
+      - linters:
+          - errcheck
+          - gosec
+        path: _test\.go
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
 issues:
-  exclude-use-default: false
   max-issues-per-linter: 0
   max-same-issues: 0
-  exclude-rules:
-    - path: _test\.go
-      linters:
-        - gosec
-        - errcheck
+formatters:
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

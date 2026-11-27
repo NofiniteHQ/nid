@@ -8,7 +8,7 @@ import (
 
 // GeneratePKCE creates a CSPRNG code_verifier (256 bits, unpadded base64url)
 // and its corresponding RFC 7636 S256 code_challenge.
-func GeneratePKCE() (verifier string, challenge string, err error) {
+func GeneratePKCE() (verifier, challenge string, err error) {
 	verifier, err = randomBase64URL(32)
 	if err != nil {
 		return "", "", err

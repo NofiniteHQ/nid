@@ -169,7 +169,7 @@ func (c *Client) AuthCodeURL(state string, opts AuthCodeOptions) string {
 }
 
 // ExchangeCode exchanges an authorization code and PKCE code_verifier for tokens.
-func (c *Client) ExchangeCode(ctx context.Context, code string, codeVerifier string) (*TokenSet, error) {
+func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (*TokenSet, error) {
 	if code == "" {
 		return nil, fmt.Errorf("%w: code is required", ErrInvalidConfig)
 	}
@@ -225,7 +225,7 @@ func (c *Client) GetUserInfo(ctx context.Context, accessToken string) (*UserInfo
 		ctx = context.Background()
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.idpURL+"/userinfo", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.idpURL+"/userinfo", http.NoBody)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +250,7 @@ func (c *Client) Discover(ctx context.Context) (*OIDCMetadata, error) {
 		ctx = context.Background()
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.idpURL+"/.well-known/openid-configuration", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.idpURL+"/.well-known/openid-configuration", http.NoBody)
 	if err != nil {
 		return nil, err
 	}

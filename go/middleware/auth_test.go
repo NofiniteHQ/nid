@@ -96,7 +96,7 @@ func TestRequireAuthAndGuards(t *testing.T) {
 
 	// 1. Missing Authorization
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects", http.NoBody)
 	protected.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 for missing header, got %d", rec.Code)
@@ -104,7 +104,7 @@ func TestRequireAuthAndGuards(t *testing.T) {
 
 	// 2. ID token rejected as Bearer token and internal error not leaked
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/projects", http.NoBody)
 	req.Header.Set("Authorization", "Bearer "+idTok)
 	protected.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
@@ -116,7 +116,7 @@ func TestRequireAuthAndGuards(t *testing.T) {
 
 	// 3. Tenant mismatch returns 403
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/projects", http.NoBody)
 	req.Header.Set("Authorization", "Bearer "+accessTok)
 	req.Header.Set("X-Tenant-ID", "org-other")
 	protected.ServeHTTP(rec, req)
@@ -126,7 +126,7 @@ func TestRequireAuthAndGuards(t *testing.T) {
 
 	// 4. Full happy path returns 200
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/projects", http.NoBody)
 	req.Header.Set("Authorization", "Bearer "+accessTok)
 	req.Header.Set("X-Tenant-ID", "org-123")
 	protected.ServeHTTP(rec, req)
@@ -144,7 +144,7 @@ func TestRequireAuthAndGuards(t *testing.T) {
 		_, _ = w.Write([]byte("anon"))
 	}))
 	rec = httptest.NewRecorder()
-	optional.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/public", nil))
+	optional.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/public", http.NoBody))
 	if rec.Code != http.StatusOK || rec.Body.String() != "anon" {
 		t.Fatalf("OptionalAuth failed on anonymous request: %d %q", rec.Code, rec.Body.String())
 	}

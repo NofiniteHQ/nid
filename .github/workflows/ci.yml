@@ -45,12 +45,13 @@ jobs:
         env:
           GOWORK: 'off'
         run: go test -race -count=1 ./...
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v6
-        with:
-          version: v1.64.8
-          working-directory: go
-          args: --config ../.golangci.yml
+      - name: Install golangci-lint v2 (Go 1.26.3)
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+
+      - name: Run golangci-lint
+        env:
+          GOWORK: 'off'
+        run: golangci-lint run --config ../.golangci.yml --timeout=5m
       - name: govulncheck
         env:
           GOWORK: 'off'

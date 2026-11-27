@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"os"
@@ -83,9 +84,8 @@ func main() {
 			http.Error(w, "Missing PKCE verifier", http.StatusBadRequest)
 			return
 		}
-		nonceCookie, _ := r.Cookie("nid_nonce")
 		var nonce string
-		if nonceCookie != nil {
+		if nonceCookie, err := r.Cookie("nid_nonce"); err == nil {
 			nonce = nonceCookie.Value
 		}
 
@@ -104,7 +104,8 @@ func main() {
 			return
 		}
 
-		if _, err := fmt.Fprintf(w, "Welcome, %s (%s)!\n", session.Email, session.Reg); err != nil {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if _, err := fmt.Fprintf(w, "Welcome, %s (%s)!\n", html.EscapeString(session.Email), html.EscapeString(session.Reg)); err != nil {
 			return
 		}
 	})
@@ -125,6 +126,7 @@ func setTxCookie(w http.ResponseWriter, name, value string) {
 		Name:     name,
 		Value:    value,
 		HttpOnly: true,
+		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 		Path:     "/",
 		MaxAge:   300,

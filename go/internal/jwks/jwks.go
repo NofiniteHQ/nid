@@ -118,7 +118,7 @@ func (f *Fetcher) refreshKeys(ctx context.Context, missingKid bool) error {
 		ctx = context.Background()
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url, http.NoBody)
 	if err != nil {
 		return err
 	}
@@ -145,7 +145,8 @@ func (f *Fetcher) refreshKeys(ctx context.Context, missingKid bool) error {
 	}
 
 	newKeys := make(map[string]*rsa.PublicKey, len(payload.Keys))
-	for _, entry := range payload.Keys {
+	for i := range payload.Keys {
+		entry := &payload.Keys[i]
 		pub, ok := parseRSASigKey(entry)
 		if !ok {
 			continue
@@ -158,7 +159,7 @@ func (f *Fetcher) refreshKeys(ctx context.Context, missingKid bool) error {
 	return nil
 }
 
-func parseRSASigKey(entry jwkEntry) (*rsa.PublicKey, bool) {
+func parseRSASigKey(entry *jwkEntry) (*rsa.PublicKey, bool) {
 	if entry.Kid == "" || entry.Kty != "RSA" {
 		return nil, false
 	}
